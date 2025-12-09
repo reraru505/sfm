@@ -1,5 +1,6 @@
 package main
 
+
 func main() {
 	var sfm SFM
 

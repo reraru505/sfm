@@ -5,9 +5,7 @@ import (
 	os "os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
-	"sync"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -18,53 +16,103 @@ const (
 	STATE_VIDEO_PREVIEW
 	STATE_FILE_SEARCH
 )
+
 // holds the global state
 type SFM struct {
 	state int
+	global_anchor ANCHOR
 
-	entries []string
-	search_buffer[] string
-	maxlen int32
+	local_anchors []ANCHOR
+	anchors_updates bool 
+
+	tabs []TAB
+	num_tabs int
+	sel_tab int
 
 	icons ICONS
-	gui GUI
 	
 	pwd string
 
+}
+
+type TAB struct {
+
+	entries []string
 	num_entries int
+	maxlen int
+
+	pwd string
 	selection_index int
-
+	gui GUI
 	last_time time.Time
+}
 
+func new_tab(anchor ANCHOR , path string , anchors_updates * bool) TAB {
+
+	var t TAB 
+	t.gui.init()
+        t.directory_open(path , anchors_updates)
+	t.gui.anchor.init_or_update(anchor.X , anchor.Y)
+	t.last_time = time.Now()
+        t.pwd = path
+
+	return t
 }
 
 func (r * SFM) init() {
 
 	r.state = STATE_FILE_BROWSER
+	r.global_anchor.init_or_update(10 , 10)
+
+	r.local_anchors = append(r.local_anchors, r.global_anchor)
+	r.anchors_updates = false
+
 	// raylib initialization stuff
-	rl.SetConfigFlags(rl.FlagMsaa4xHint | rl.FlagWindowResizable)
+        // rl.SetConfigFlags(rl.FlagMsaa4xHint | rl.FlagWindowResizable)
 	rl.InitWindow(800 , 450 , "sfm" )
 	rl.SetExitKey(rl.KeyCapsLock)
 	rl.SetTargetFPS(60)
 
 	// user structs initialization
         r.icons.load_icons()
-	r.gui.init()
-
-	r.num_entries = 0
-	r.selection_index = 0
-
 
 	pwd , err := os.Getwd()
 	if err != nil {
 		panic("Could not get the present working directory , WTF are you doing")
 	}
 	r.pwd = pwd
-	r.directory_open(pwd)
-	r.last_time = time.Now()
+
+	// making and baking tabs , fuck yeah 
+	r.tabs = append(r.tabs, new_tab(r.global_anchor , pwd , &r.anchors_updates))
+	r.sel_tab = 0
+        r.num_tabs = len(r.tabs)
+
 
 }
 
+func (s * SFM)scroll_when_tab_not_visible(){
+
+	width := rl.GetScreenWidth()
+
+	if s.tabs[s.sel_tab].gui.anchor.intx() > (int32(width) - int32(s.tabs[s.sel_tab].gui.width_export)) {
+		if s.tabs[s.sel_tab].gui.width_export * 2 < width {
+			s.global_anchor.X -= int32(s.tabs[s.sel_tab].gui.width_export)
+			s.anchors_updates = true
+		}
+	}
+
+	if s.tabs[s.sel_tab].gui.anchor.intx() < 0 {
+		s.global_anchor.X += int32(s.tabs[s.sel_tab].gui.width_export)
+		s.anchors_updates = true
+	}
+
+}
+
+func (r * SFM ) draw_tabs() {
+	for _ , entries := range r.tabs {
+		entries.draw(&r.state , &r.icons)
+	}
+}
 
 func (r * SFM) run() {
 	for !rl.WindowShouldClose(){
@@ -72,19 +120,31 @@ func (r * SFM) run() {
 		
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.RayWhite)
-                r.draw()
+                //r.tabs[r.sel_tab].draw(&r.state , &r.icons)
+		r.draw_tabs()
 		rl.EndDrawing()
 	}
 
 }
 
-func (r * SFM) directory_open(path string) {
+func (s * SFM)update_anchors(){
+
+	var width int32 = s.global_anchor.X
+
+	for i := 0 ; i < len(s.tabs) ; i++{
+
+		s.local_anchors[i] = ANCHOR{X : width , Y : s.global_anchor.Y}
+		width = width + int32(s.tabs[i].gui.width_export) + 10
+	}
+}
+
+func (t * TAB ) directory_open(path string , anchors_update * bool) {
 	
-	r.entries = r.entries[:0]
-	r.search_buffer = r.search_buffer[:0]
+	t.entries = t.entries[:0]
 
 	d_handle , err := os.Open(path)
 	if err != nil {
+		fmt.Println("Directory : " , path )
 		panic("Failed to open directory")
 	}
 	defer d_handle.Close()
@@ -95,46 +155,102 @@ func (r * SFM) directory_open(path string) {
 	}
 
 	for _ , entry := range d_infos {
-		r.entries = append(r.entries, entry.Name())
+		t.entries = append(t.entries, entry.Name())
 	}
 
 	var maxlen int = 1
 
-	for _ , entry := range r.entries {
+	for _ , entry := range t.entries {
 		if len(entry) > maxlen {
 			maxlen = len(entry)
 		}
 	} 
  
-        r.maxlen = int32(maxlen)
-	r.num_entries = len(r.entries)
-	r.selection_index = 0
+        t.maxlen = maxlen
+	t.num_entries = len(t.entries)
+	t.selection_index = 0
 
-	r.gui.init_rectangle(r.maxlen)
-	r.gui.anchor.init_or_update(10 , 10)
-
+	t.gui.init_rectangle(int32(t.maxlen))
+	*anchors_update = true
 }
 
 
 func (r * SFM) update(){
 
 	if rl.IsWindowResized() && r.state == STATE_FILE_BROWSER{
-		r.gui.init()
+		r.tabs[r.sel_tab].gui.init()
 	}
+	
 	if r.state == STATE_FILE_BROWSER {
-		r.gui.scroll_when_not_visible(int32(r.selection_index))
+		r.tabs[r.sel_tab].gui.scroll_when_not_visible(int32(r.tabs[r.sel_tab].selection_index))
 	}
-	r.input()
+
+	r.scroll_when_tab_not_visible()
+
+	func () {
+		for i := 0 ; i < len(r.tabs) ; i++ {
+			if i == r.sel_tab {
+				r.tabs[i].gui.am_i_selected = true
+			}else{
+				r.tabs[i].gui.am_i_selected = false
+			}
+		}
+	}()
+
+	if rl.IsKeyDown(rl.KeyLeftControl) {
+		if rl.IsKeyPressed(rl.KeyL){
+			if r.tabs[r.sel_tab].selection_index > 0 {
+				tmpwd := r.tabs[r.sel_tab].pwd + 
+				"/" +
+				r.tabs[r.sel_tab].entries[r.tabs[r.sel_tab].selection_index - 1]
+
+				r.handle_new_tab_creation(tmpwd , &r.anchors_updates)
+
+			}else {
+				tmpwd := filepath.Dir(r.tabs[r.sel_tab].pwd )
+				r.handle_new_tab_creation(tmpwd , &r.anchors_updates)
+			}
+
+			
+		}
+	}
+
+	if r.anchors_updates {
+
+		r.update_anchors()
+		
+		for i := 0 ; i < len(r.tabs) ; i++{
+			r.tabs[i].gui.update_anchor(r.local_anchors[i], int32(r.tabs[i].maxlen))
+		}
+
+		r.anchors_updates = false
+	}
+
+	if rl.IsKeyPressed(rl.KeyI){
+		if r.sel_tab > 0 {
+			r.sel_tab -= 1
+		}
+	}
+
+	if rl.IsKeyPressed(rl.KeyO){
+		if r.sel_tab < r.num_tabs - 1 {
+			r.sel_tab += 1
+		}
+	}
+
+
+	r.tabs[r.sel_tab].input(&r.state , &r.anchors_updates)
+
 	if r.state == STATE_IMAGE_PREVIEW {
-		r.gui.update_preview_box()
+		r.tabs[r.sel_tab].gui.update_preview_box()
 	}
 }
 
-func (r * SFM )  draw(){
+func (r * TAB )  draw(state * int , icons * ICONS){
 
-	switch r.state {
+	switch *state {
 		case STATE_FILE_BROWSER : {
-			r.gui.draw_items(r.pwd , r.entries ,r.num_entries , r.icons )
+			r.gui.draw_items(r.pwd , r.entries ,r.num_entries , *icons )
 			r.gui.draw_selection(r.selection_index)
 
 		}
@@ -150,7 +266,7 @@ func (r * SFM )  draw(){
 		}
 
 		default : {
-			r.gui.draw_items(r.pwd , r.entries ,r.num_entries , r.icons )
+			r.gui.draw_items(r.pwd , r.entries ,r.num_entries , *icons )
 			r.gui.draw_selection(r.selection_index)
 		}
 	}
@@ -174,8 +290,8 @@ func is_dir(path string) bool {
 }
 
 
-func (r * SFM) has_hundred_miliseconds_passed() bool {
-	elapsed := time.Since(r.last_time)
+func (t * TAB) has_hundred_miliseconds_passed() bool {
+	elapsed := time.Since(t.last_time)
 	duration := 100 * time.Millisecond
 
 	if elapsed > duration {
@@ -184,7 +300,70 @@ func (r * SFM) has_hundred_miliseconds_passed() bool {
 	return false
 }
 
-func (r * SFM) input(){
+func (r * TAB) gamepad_input(state * int , anchors_updates * bool){
+
+
+	// downwards movement
+	if rl.IsGamepadButtonDown( 0 , rl.GamepadButtonLeftFaceDown) ||
+	rl.GetGamepadAxisMovement(0 , rl.GamepadAxisLeftY) > 0.5 {
+		if r.selection_index < int(r.num_entries) {
+			if r.has_hundred_miliseconds_passed(){
+				r.selection_index += 1
+				r.last_time = time.Now()
+			}
+		}
+
+	}
+
+	// upwards movement
+	if rl.IsGamepadButtonDown( 0 , rl.GamepadButtonLeftFaceUp) || 
+	rl.GetGamepadAxisMovement(0 , rl.GamepadAxisLeftY) < -0.5 {
+		if r.selection_index > 0 {
+			if r.has_hundred_miliseconds_passed(){
+				r.selection_index -= 1
+				r.last_time = time.Now()
+			}
+		}
+	}
+
+	// rightwards movement
+	if rl.IsGamepadButtonPressed(0 , rl.GamepadButtonLeftFaceRight) ||
+	rl.IsGamepadButtonPressed(0 , rl.GamepadButtonRightFaceDown) {
+		r.handle_file_and_folder_open(state , anchors_updates)
+	}
+
+	// leftwards movement
+        if rl.IsGamepadButtonPressed(0 , rl.GamepadButtonLeftFaceLeft) ||
+	rl.IsGamepadButtonPressed(0 , rl.GamepadButtonRightFaceRight) {
+		if *state != STATE_FILE_BROWSER  && *state != STATE_FILE_SEARCH {
+
+			if *state == STATE_IMAGE_PREVIEW  && r.gui.preview_image_loaded{
+				rl.UnloadTexture(r.gui.preview_image)
+				r.gui.preview_image_loaded = false
+			}
+			*state = STATE_FILE_BROWSER   
+		}else{
+			selected_item := filepath.Dir(r.pwd)
+
+			if is_dir(selected_item){
+				r.directory_open(selected_item , anchors_updates)
+				r.pwd = selected_item
+			}else{
+				fmt.Println("at the root")
+			}
+
+		}
+	}
+ 
+
+
+}
+
+func (r * TAB) input(state * int , anchors_updates * bool){
+
+	if rl.IsGamepadAvailable(0){
+		r.gamepad_input(state , anchors_updates)
+	}
 
 	if rl.IsKeyDown(rl.KeyDown){
 		if r.selection_index < int(r.num_entries) {
@@ -221,27 +400,27 @@ func (r * SFM) input(){
 	}
 
 	if rl.IsKeyPressed(rl.KeyL){
-		r.handle_file_and_folder_open()
+		r.handle_file_and_folder_open(state , anchors_updates)
 	}
 
 	if rl.IsKeyPressed(rl.KeyRight){
-		r.handle_file_and_folder_open()
+		r.handle_file_and_folder_open(state , anchors_updates)
 	}
 
 	       
 	if rl.IsKeyPressed(rl.KeyLeft) {
-		if r.state != STATE_FILE_BROWSER  && r.state != STATE_FILE_SEARCH {
+		if *state != STATE_FILE_BROWSER  && *state != STATE_FILE_SEARCH {
 
-			if r.state == STATE_IMAGE_PREVIEW  && r.gui.preview_image_loaded{
+			if *state == STATE_IMAGE_PREVIEW  && r.gui.preview_image_loaded{
 				rl.UnloadTexture(r.gui.preview_image)
 				r.gui.preview_image_loaded = false
 			}
-			r.state = STATE_FILE_BROWSER   
+			*state = STATE_FILE_BROWSER   
 		}else{
 			selected_item := filepath.Dir(r.pwd)
 
 			if is_dir(selected_item){
-				r.directory_open(selected_item)
+				r.directory_open(selected_item, anchors_updates)
 				r.pwd = selected_item
 			}else{
 				fmt.Println("at the root")
@@ -252,18 +431,18 @@ func (r * SFM) input(){
 
 	if rl.IsKeyPressed(rl.KeyH) {
 
-		if r.state != STATE_FILE_BROWSER && r.state != STATE_FILE_SEARCH {
+		if *state != STATE_FILE_BROWSER && *state != STATE_FILE_SEARCH {
 
-			if r.state == STATE_IMAGE_PREVIEW  && r.gui.preview_image_loaded{
+			if *state == STATE_IMAGE_PREVIEW  && r.gui.preview_image_loaded{
 				rl.UnloadTexture(r.gui.preview_image)
 				r.gui.preview_image_loaded = false
 			}
-			r.state = STATE_FILE_BROWSER   
+			*state = STATE_FILE_BROWSER   
 		}else{
 			selected_item := filepath.Dir(r.pwd)
 
 			if is_dir(selected_item){
-				r.directory_open(selected_item)
+				r.directory_open(selected_item , anchors_updates)
 				r.pwd = selected_item
 			}else{
 				fmt.Println("at the root")
@@ -272,28 +451,37 @@ func (r * SFM) input(){
 		}
 	}
  
-	if rl.IsKeyPressed(rl.KeyS) {
-		// lets toggle the search state with same key 
-		// who even gives a fuck anyway
+	if rl.IsKeyDown(rl.KeyLeftControl){
+		
+		if rl.IsKeyPressed(rl.KeyS) {
+			// lets toggle the search state with same key 
+			// who even gives a fuck anyway
+
+			if *state == STATE_FILE_BROWSER {
+				*state = STATE_FILE_SEARCH
+			}else if *state == STATE_FILE_SEARCH {
+				*state = STATE_FILE_BROWSER
+			}
+
+		}
 
 	}
 
-
 }
 
-func (r * SFM) handle_file_and_folder_open() {
+func (r * TAB) handle_file_and_folder_open(state * int , anchors_updates * bool) {
         
 	var selected_item string 
 	
 	if r.selection_index == 0 {
 		selected_item = filepath.Dir(r.pwd)
 	}else {
-		selected_item = r.pwd + "/" +r.entries[r.selection_index - 1]  
+		selected_item = r.pwd + "/" + r.entries[r.selection_index - 1]  
 	}
 	
 	if is_image_file_by_extension(selected_item){
 
-		r.state = STATE_IMAGE_PREVIEW
+		*state = STATE_IMAGE_PREVIEW
               	r.gui.preview_image = rl.LoadTexture(selected_item) 
 		r.gui.preview_image_loaded = true
 		r.gui.preview_image_scale = 1
@@ -302,7 +490,7 @@ func (r * SFM) handle_file_and_folder_open() {
 	
 
 	if is_dir(selected_item){
-		r.directory_open(selected_item)
+		r.directory_open(selected_item , anchors_updates)
 		r.pwd = selected_item
 		return
 	}
@@ -323,150 +511,43 @@ func (r * SFM) handle_file_and_folder_open() {
 
 }
 
-var videoExtensions = map[string]bool{
-	".mp4":  true,
-	".mkv":  true,
-	".avi":  true,
-	".mov":  true,
-	".wmv":  true,
-	".flv":  true,
-	".webm": true,
-}
-func is_video_file_by_extension(filename string) bool {
-	ext := filepath.Ext(filename)
-	ext = strings.ToLower(ext)
-	return videoExtensions[ext]
-}
 
-var imageExtensions = map[string]bool{
-	".jpg":  true,
-	".jpeg": true,
-	".png":  true,
-	".gif":  true,
-	".bmp":  true,
-	".webp": true,
-	".tiff": true,
-	".svg":  true,
-}
-func is_image_file_by_extension(filename string) bool {
-	ext := filepath.Ext(filename)
-	ext = strings.ToLower(ext)
-	return imageExtensions[ext]
-}
+func (r * SFM) handle_new_tab_creation(path string , anchors_updates * bool){
 
-var codeExtensions = map[string]bool{
-	".c":    true,
-	".h":    true,
-	".cpp":  true,
-	".cxx":  true,
-	".hpp":  true,
-	".d":    true,
-	".rs":   true,
-	".zig":  true,
-	".ha":   true,
-	".odin": true,
-	".b":    true,
-	".hx":   true,
-	".bf":   true,
-	".jai":  true,
-	".nim":  true,
-	".asm":  true,
-	".s":    true,
-
-	".go":   true,
-	".swift":true,
-	".java": true,
-	".cs":   true,
-	".kt":   true,
-	".kts":  true,
-	".dart": true,
-	
-	".hs":   true,
-	".ml":   true,
-	".mli":  true,
-	".fs":   true,
-	".clj":  true,
-	".lisp": true,
-	".scm":  true,
-	".erl":  true,
-	".ex":   true,
-	".exs":  true,
-
-	".py":   true,
-	".js":   true,
-	".ts":   true,
-	".jsx":  true,
-	".tsx":  true,
-	".php":  true,
-	".rb":   true,
-	".pl":   true,
-	".sh":   true,
-	".bat":  true,
-	".ps1":  true,
-	".lua":  true,
-	".tcl":  true,
-	
-	".pas":  true,
-	".ada":  true,
-	".f":    true,
-	".f90":  true,
-	".sql":  true,
-
-	".html": true,
-	".vue":  true,
-	".css":  true,
-	".scss": true,
-	".json": true,
-	".jsonc":true,
-	".xml":  true,
-	".yaml": true,
-	".toml": true,
-	".tex":  true,
-	".sty":  true,
-	".cls":  true,
-	".md":   true,
-	".txt":  true,
-}
-
-func is_code_file_by_extension(filename string) bool {
-	ext := filepath.Ext(filename)
-	ext = strings.ToLower(ext)
-	return codeExtensions[ext]
-}
-
-func is_executable(filePath string) bool {
-	
-	info, err := os.Stat(filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// File doesn't exist, so it's not executable
-			return false 
-		}
-		return false 
-	}
-
-	// 2. Check the permission bits
-	// The executable bit for the owner is 0100 (or os.ModePerm & 0100)
-	// We check if the mode has the executable bit set.
-	// Note: On Windows, this will typically return true for any non-directory
-	// file, as Windows permissions work differently (any non-directory file
-	// can typically be "executed" if it has an associated application).
-	// On Unix-like systems, this specifically checks the 'x' permission bit.
-	return info.Mode().Perm()&0111 != 0
-}
-
-
-func find_subtring_concurrent(
-	entries []string , sub string , 
-	result chan []string , done * sync.WaitGroup) {
-
-		defer done.Done()
-		var buffer []string
-		for _ , entry := range entries {
-			if strings.Contains(entry , sub) {
-                            buffer = append(buffer , entry)
+	// basically checking if the tab is last tab or not 
+	if r.sel_tab == (r.num_tabs - 1){
+		
+		new_anchor_x := func () int32{
+			var retval int32 = r.global_anchor.X
+			for _ , entries := range r.tabs {
+				retval = retval + int32(entries.gui.width_export) + int32(entries.gui.gap) 
 			}
+			fmt.Println("new width found was " , retval)
+                        return retval
+		}()
+
+		var new_anchor ANCHOR = ANCHOR{
+			X : new_anchor_x,
+			Y : r.global_anchor.Y,
 		}
 
-		result <- buffer
+		r.tabs = append(r.tabs, new_tab(new_anchor , path , anchors_updates ))
+		r.local_anchors = append(r.local_anchors, new_anchor)
+		r.sel_tab += 1
+		r.num_tabs += 1
+	}else{
+		var new_tabs []TAB = r.tabs[:r.sel_tab]
+		new_tabs = append(new_tabs, new_tab(r.global_anchor , path , anchors_updates))
+		new_tabs = append(new_tabs, r.tabs[r.sel_tab:]...)
+		r.tabs = r.tabs[:0]
+		r.tabs = append(r.tabs, new_tabs...)
+		r.local_anchors = append(r.local_anchors, r.global_anchor)
+		r.sel_tab += 1
+		r.num_tabs += 1
+
+		fmt.Println("len = ", len(new_tabs) , "tabs len = " , len(r.tabs) )
+
+	}
 }
+
+

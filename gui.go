@@ -82,6 +82,9 @@ type GUI struct {
 	preview_image rl.Texture2D
 	preview_image_loaded bool
 	preview_image_scale float32
+	
+	width_export int
+	am_i_selected bool
 }
 
 // impl of GUI @START@
@@ -118,8 +121,14 @@ func (g * GUI) init_rectangle( max_len int32 ) {
 	g.item_rec = rl.NewRectangle(0 , 0 , width * g.scale , g.iconsize )
 	g.offset = g.iconsize + g.gap
 
+	g.width_export = int(width)
+
 }
 
+func (g * GUI ) update_anchor(anchor ANCHOR , max_len int32) {
+     g.anchor = anchor
+     g.init_rectangle(max_len)
+}
 
 func (g * GUI) scroll_when_not_visible(selection_index int32 ) {
 
@@ -136,8 +145,14 @@ func (g * GUI )  draw_selection(selection_index int) {
 	tmprec.X = g.anchor.floatx()
 	tmprec.Y = g.anchor.floaty() + float32(selection_index) * g.offset
 
-	rl.DrawRectangleLinesEx(tmprec , 5 , rl.Green)
-	
+	if g.am_i_selected == false{
+		rl.DrawRectangleLinesEx(tmprec , 5 , rl.Gray)
+
+	}else{
+		rl.DrawRectangleLinesEx(tmprec , 5 , rl.Green)
+
+	}
+
 }
 
 func (g * GUI ) draw_items(pwd string , entries []string , num_entries int , icon ICONS) {
@@ -230,6 +245,13 @@ func (g * GUI ) update_preview_box(){
 			g.preview_image_scale -= 0.1
 		}
 	}
+
+}
+
+
+func (g * GUI ) draw_search_box(term string , max_len int32 ){
+
+
 
 }
 
